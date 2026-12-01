@@ -53,19 +53,21 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
 
    Summarize the key architectural invariants from these docs (e.g., "engines don't know their endpoint type", "benchmarks interact only through rickshaw.json contract"). Include these invariants in each agent's prompt so they can verify whether the code upholds them.
 
+   Discover the repository set from `$CRUCIBLE_HOME/config/repos.json`; do not rely on a hardcoded repository list. Resolve `$CRUCIBLE_HOME` from the environment and fall back to `/opt/crucible`. Map repository types to filesystem paths:
+   - `primary` → `$CRUCIBLE_HOME`
+   - `core` → `$CRUCIBLE_HOME/subprojects/core/<name>`
+   - `benchmark` → `$CRUCIBLE_HOME/subprojects/benchmarks/<name>`
+   - `tool` → `$CRUCIBLE_HOME/subprojects/tools/<name>`
+   - `doc` → `$CRUCIBLE_HOME/subprojects/docs/<name>`
+   - `userenvs` → `$CRUCIBLE_HOME/subprojects/userenvs/<name>`
+
+   Verify each mapped repository directory exists and report missing repositories separately. If any architecture document is missing, note the limitation in the final report and continue with the available documents.
+
 4. **Dispatch parallel agents.** Spawn one agent per review dimension. Each agent focuses on a single dimension but reads across repos as needed. Use the Agent tool with `run_in_background: true`.
 
    When the review scope limits to a single dimension, use one agent. When a specific repo is focused, agents should focus their analysis on that repo's integration points.
 
-   | Agent | Dimension | Key files to examine |
-   |-------|-----------|---------------------|
-   | 1 | Abstraction Integrity | rickshaw-run.py, endpoints/*.py, engine.py, bootstrap.py, benchmark scripts |
-   | 2 | Coupling Analysis | toolbox imports across consumers, rickshaw imports, benchmark/tool imports |
-   | 3 | Plugin Contract | rickshaw.json files, schemas, implementation guides, multiplex.json files |
-   | 4 | Error Model | exit_error, sys.exit calls, roadblock error paths, engine abort handling |
-   | 5 | Configuration | config/, schema/, sysconfig, run-file flow, jsonsettings.py |
-   | 6 | Data Flow | post-process scripts, CDM indexing, file transfer code, logger |
-   | 7 | Evolution | language stats, schema versioning, test infrastructure, docs vs code |
+   Assign each selected dimension to one agent. Derive each agent's repository and file scope from the repositories discovered in step 3; do not hardcode repository names or paths.
 
 5. **Agent prompt template.** Each agent receives a prompt structured as follows (adapt per dimension):
 
@@ -74,20 +76,11 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
 
    CRUCIBLE CONTEXT:
    Crucible is a multi-repo performance testing framework (~40 repos). Key architectural invariants:
-   <paste the invariants extracted from the docs in step 2>
+   <paste the invariants extracted from the docs in step 3>
 
-   Key repo locations (all under $CRUCIBLE_HOME = /opt/crucible):
-   - bin/ — CLI entry point (Bash)
-   - subprojects/core/rickshaw/ — orchestrator (Python)
-   - subprojects/core/toolbox/ — shared library (Python + Bash)
-   - subprojects/core/roadblock/ — distributed synchronization (Python)
-   - subprojects/core/multiplex/ — parameter expansion (Python)
-   - subprojects/core/workshop/ — container image builds (Python)
-   - subprojects/core/CommonDataModel/ — data model and query engine (JavaScript)
-   - subprojects/core/packrat/ — archive/restore (Bash)
-   - subprojects/benchmarks/<name>/ — benchmark plugins (Bash + Python)
-   - subprojects/tools/<name>/ — tool plugins (Bash + Python)
-   - docs/ — architecture and implementation guides
+   Discovered repositories and paths:
+   - <discovered repository name> (<type>): <resolved path>
+   - Repeat one line for every repository discovered from `repos.json`.
 
    DEPTH: <survey|deep>
    [If a specific repo is focused: FOCUS: Evaluate all aspects through the lens of <repo>'s integration]
@@ -136,7 +129,7 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
 
    a) TOOLBOX DEPENDENCY SURFACE
    Toolbox is the shared library used by rickshaw, engine code, and some benchmarks. Check:
-   - What modules/functions are imported from toolbox? Run: grep -r "from toolbox" across subprojects/core/rickshaw/ and subprojects/benchmarks/ and subprojects/tools/. Categorize by module.
+   - What modules/functions are imported from toolbox? Run: grep -r "from toolbox" across <resolved paths for discovered core repositories>, <resolved paths for discovered benchmark repositories>, and <resolved paths for discovered tool repositories>. Categorize by module.
    - Is the API surface minimal and focused, or has it grown to include too many unrelated things?
    - Are there toolbox functions that only one consumer uses (suggesting the function belongs in that consumer, not toolbox)?
 
@@ -147,7 +140,7 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
 
    c) CROSS-REPO DEPENDENCY GRAPH
    Map which repos depend on which other repos at import/source time:
-   - grep for "from toolbox", "from roadblock", "import roadblock", "source.*toolbox", "source.*bench-base", "source.*tool-base" across all subprojects/
+   - grep for "from toolbox", "from roadblock", "import roadblock", "source.*toolbox", "source.*bench-base", "source.*tool-base" across <resolved paths for all discovered repositories>
    - Draw the dependency direction. Flag any unexpected edges or near-circular dependencies.
 
    d) IMPLICIT COUPLING VIA CONVENTIONS
@@ -320,9 +313,9 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
    Same as Dimension 1 — assessment, strengths, and numbered concerns per sub-aspect.
    ```
 
-5. **Collect and synthesize results.** As agents complete, read each dimension's output. Look for cross-cutting themes that appear in multiple dimensions (e.g., if both the error model and data flow dimensions flag the same subsystem, that's a convergent signal).
+6. **Collect and synthesize results.** As agents complete, read each dimension's output. Look for cross-cutting themes that appear in multiple dimensions (e.g., if both the error model and data flow dimensions flag the same subsystem, that's a convergent signal).
 
-6. **Present the consolidated report:**
+7. **Present the consolidated report:**
 
    ```
    ## Crucible Architecture Review
@@ -389,13 +382,14 @@ Evaluate crucible's architecture across defined dimensions — abstraction integ
 
    Omit any dimension section that was excluded by the review scope.
 
-7. **Offer issue creation.** After presenting the report, ask: "Would you like me to create Jira tickets from the recommendations?"
+8. **Offer issue creation.** After presenting the report, ask: "Would you like me to create Jira tickets from the recommendations?"
 
    If yes:
    - Architecture findings are typically larger work items. Create stories or epics, not bugs.
    - Group related concerns into single tickets where they share a common fix.
    - Set story points based on effort estimates from the recommendations.
    - Link to the review report in the ticket description for context.
+   - Add the required AI attribution footer to every Jira ticket created by this skill.
 
 ## Methodology Rules
 

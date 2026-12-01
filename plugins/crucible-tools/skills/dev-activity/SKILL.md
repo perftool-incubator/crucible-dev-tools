@@ -21,8 +21,14 @@ Generate development activity charts for the perftool-incubator GitHub organizat
 2. **Process the answer:**
    - If "Custom": parse the number from the Other field
    - Otherwise: use the selected weeks value
+   - Validate that the number of weeks is an integer from 1 through 520; if not, ask a follow-up question for a valid value
 
 3. Run `../../bin/dev-activity.py --weeks <N> --output /tmp/dev-activity.html` (relative to this skill directory)
+
+   The script:
+   - Resolves repositories from `CRUCIBLE_HOME/config/repos.json`
+   - Splits GitHub Search queries into smaller date windows when a query exceeds GitHub's 1,000-result ceiling
+   - Reports API failures and unavailable contributor statistics as data-quality warnings in the generated report
 
 4. Tell the user the report was written to `/tmp/dev-activity.html` and they can open it in a browser.
    The report contains charts for:
@@ -38,3 +44,5 @@ Generate development activity charts for the perftool-incubator GitHub organizat
    - Commits per week (by contributor)
    - PRs merged per week (by contributor)
    - Contributor summary table (commits, additions, deletions, net, PRs merged/closed)
+
+5. If the report contains a **Data Quality Warnings** section, summarize those warnings in the conversation and explain which charts are affected.

@@ -39,6 +39,13 @@ plugin caches in the same change.
 |-------|-------------|
 | `ci-analyzer` | Analyze GitHub Actions CI workflow runs to diagnose failures |
 
+## Testing
+
+- Unit tests: `python3 -m unittest discover -s plugins/crucible-tools/tests -v`
+- Syntax check: `python3 -c "import ast; ast.parse(open('file').read())"`
+- Run scripts directly: `python3 plugins/crucible-tools/bin/<script>.py --help`
+- Scripts can be tested with `--format pretty` (where supported) for terminal output
+
 ## Requirements
 
 - `gh` CLI authenticated with the perftool-incubator organization

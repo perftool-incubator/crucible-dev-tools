@@ -2,73 +2,29 @@
 """Generate development activity charts for all crucible repos."""
 
 import argparse
+from datetime import date
 import json
-import os
-import subprocess
+from pathlib import Path
 import sys
 import time
 from datetime import datetime, timezone, timedelta
+from html import escape
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-def gh_api(endpoint, retries=0):
-    """Call GitHub API and return parsed JSON. Retries on 202 (stats computing)."""
-    for attempt in range(retries + 1):
-        result = subprocess.run(
-            ["gh", "api", endpoint, "--include"],
-            capture_output=True, text=True
-        )
-        if result.returncode != 0:
-            return None
-
-        parts = result.stdout.split("\r\n\r\n", 1)
-        if len(parts) < 2:
-            parts = result.stdout.split("\n\n", 1)
-        headers = parts[0] if len(parts) > 0 else ""
-        body = parts[1] if len(parts) > 1 else ""
-
-        if "HTTP/2 202" in headers or "202 Accepted" in headers:
-            if attempt < retries:
-                time.sleep(2)
-                continue
-            return None
-
-        try:
-            return json.loads(body)
-        except json.JSONDecodeError:
-            return None
-    return None
-
-
-def gh_api_simple(endpoint):
-    """Call GitHub API without --include (for simple queries)."""
-    result = subprocess.run(
-        ["gh", "api", endpoint],
-        capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        return None
-    try:
-        return json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return None
-
-
-CRUCIBLE_HOME = "/opt/crucible"
-REPOS_JSON = os.path.join(CRUCIBLE_HOME, "config", "repos.json")
+from common import (  # noqa: E402
+    CommandError,
+    SearchResultLimitError,
+    dedupe_by_node_id,
+    gh_api,
+    gh_search_issues,
+    load_github_repos,
+)
 
 
 def get_repos():
     """Get repos from crucible config/repos.json."""
-    with open(REPOS_JSON) as f:
-        config = json.load(f)
-
-    repos = []
-    for entry in config.get("official", []) + config.get("unofficial", []):
-        url = entry["repository"]
-        repo_name = url.rstrip("/").split("/")[-1].removesuffix(".git")
-        repos.append(repo_name)
-
-    return sorted(set(repos))
+    return sorted({repo[2] for repo in load_github_repos()})
 
 
 def get_contributor_stats(repo):
@@ -100,144 +56,140 @@ def get_contributor_stats(repo):
     return weeks, author_weeks
 
 
-def get_pr_data(repos, since_date):
+def fetch_pr_search_items(
+    query_prefix: str,
+    date_field: str,
+    since_date: date,
+    until_date: date,
+    warnings: list[str] | None = None,
+) -> list[dict]:
+    """Fetch search items, recursively splitting windows that exceed GitHub's ceiling."""
+
+    def fetch_window(start: date, end: date) -> list[dict]:
+        query = f"{query_prefix}+{date_field}:{start.isoformat()}..{end.isoformat()}"
+        try:
+            return gh_search_issues(query).items
+        except SearchResultLimitError:
+            if start == end:
+                result = gh_search_issues(query, allow_truncated=True)
+                warning = f"{date_field} search for {start} exceeded 1,000 results; truncated"
+                print(f"WARNING: {warning}", file=sys.stderr)
+                if warnings is not None:
+                    warnings.append(warning)
+                return result.items
+            midpoint = start + (end - start) // 2
+            return fetch_window(start, midpoint) + fetch_window(midpoint + 1, end)
+
+    return dedupe_by_node_id(fetch_window(since_date, until_date))
+
+
+def get_pr_data(repos: set[str], since_date: date, until_date: date):
     """Get merged and closed PR counts per week per repo and per user."""
-    pr_data = {}
-    user_pr_data = {}
-    for repo in repos:
-        pr_data[repo] = {}
+    pr_data = {repo: {} for repo in repos}
+    user_pr_data: dict[str, dict[str, dict[str, int]]] = {}
+    warnings: list[str] = []
 
-    # Fetch merged PRs
-    page = 1
-    while True:
-        data = gh_api_simple(
-            f"search/issues?q=org:perftool-incubator+type:pr+is:merged+merged:>={since_date}&per_page=100&page={page}"
-        )
-        if not data or not data.get("items"):
-            break
-
-        for item in data["items"]:
+    searches = (
+        ("org:perftool-incubator+type:pr+is:merged", "merged", "merged"),
+        ("org:perftool-incubator+type:pr+is:closed+is:unmerged", "closed", "closed"),
+    )
+    for query_prefix, date_field, result_field in searches:
+        try:
+            items = fetch_pr_search_items(query_prefix, date_field, since_date, until_date, warnings)
+        except CommandError as exc:
+            warnings.append(f"Pull-request {result_field} data was unavailable: {exc}")
+            continue
+        for item in items:
             repo = item["repository_url"].split("/")[-1]
             if repo not in pr_data:
                 continue
-            # Get the Monday of the week this was merged
-            merged_str = item.get("pull_request", {}).get("merged_at") or item["closed_at"]
-            if not merged_str:
+            timestamp = item.get("pull_request", {}).get("merged_at") if date_field == "merged" else item.get("closed_at")
+            if not timestamp:
+                timestamp = item.get("closed_at")
+            if not timestamp:
                 continue
-            dt = datetime.fromisoformat(merged_str.replace("Z", "+00:00"))
-            week_start = dt - timedelta(days=dt.weekday())
+            parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            week_start = parsed - timedelta(days=parsed.weekday())
             week_key = week_start.strftime("%Y-%m-%d")
             if week_key not in pr_data[repo]:
                 pr_data[repo][week_key] = {"merged": 0, "closed": 0}
-            pr_data[repo][week_key]["merged"] = pr_data[repo][week_key].get("merged", 0) + 1
+            pr_data[repo][week_key][result_field] += 1
 
             author = item.get("user", {}).get("login", "unknown")
             if author not in user_pr_data:
                 user_pr_data[author] = {}
             if week_key not in user_pr_data[author]:
                 user_pr_data[author][week_key] = {"merged": 0, "closed": 0}
-            user_pr_data[author][week_key]["merged"] += 1
+            user_pr_data[author][week_key][result_field] += 1
 
-        if len(data["items"]) < 100:
-            break
-        page += 1
-
-    # Fetch closed (not merged) PRs
-    page = 1
-    while True:
-        data = gh_api_simple(
-            f"search/issues?q=org:perftool-incubator+type:pr+is:closed+is:unmerged+closed:>={since_date}&per_page=100&page={page}"
-        )
-        if not data or not data.get("items"):
-            break
-
-        for item in data["items"]:
-            repo = item["repository_url"].split("/")[-1]
-            if repo not in pr_data:
-                continue
-            closed_str = item["closed_at"]
-            if not closed_str:
-                continue
-            dt = datetime.fromisoformat(closed_str.replace("Z", "+00:00"))
-            week_start = dt - timedelta(days=dt.weekday())
-            week_key = week_start.strftime("%Y-%m-%d")
-            if week_key not in pr_data[repo]:
-                pr_data[repo][week_key] = {"merged": 0, "closed": 0}
-            pr_data[repo][week_key]["closed"] = pr_data[repo][week_key].get("closed", 0) + 1
-
-            author = item.get("user", {}).get("login", "unknown")
-            if author not in user_pr_data:
-                user_pr_data[author] = {}
-            if week_key not in user_pr_data[author]:
-                user_pr_data[author][week_key] = {"merged": 0, "closed": 0}
-            user_pr_data[author][week_key]["closed"] += 1
-
-        if len(data["items"]) < 100:
-            break
-        page += 1
-
-    return pr_data, user_pr_data
+    return pr_data, user_pr_data, warnings
 
 
 def get_workflow_data(repos, since_date):
     """Get workflow run data per week per repo."""
     workflow_data = {}
+    warnings: list[str] = []
 
     for repo in repos:
         page = 1
-        while True:
-            data = gh_api_simple(
-                f"repos/perftool-incubator/{repo}/actions/runs?created=>={since_date}&per_page=100&page={page}"
-            )
-            if not data or not data.get("workflow_runs"):
-                break
+        try:
+            while True:
+                data = gh_api(
+                    f"repos/perftool-incubator/{repo}/actions/runs?created=>={since_date}&per_page=100&page={page}"
+                )
+                if not isinstance(data, dict):
+                    raise CommandError(f"GitHub returned invalid workflow data for {repo}")
+                if not data.get("workflow_runs"):
+                    break
 
-            for run in data["workflow_runs"]:
-                if run["status"] != "completed":
-                    continue
+                for run in data["workflow_runs"]:
+                    if run["status"] != "completed":
+                        continue
 
-                name = run["name"]
-                conclusion = run["conclusion"] or "unknown"
-                started = run.get("run_started_at") or run["created_at"]
-                ended = run["updated_at"]
+                    name = run["name"]
+                    conclusion = run["conclusion"] or "unknown"
+                    started = run.get("run_started_at") or run["created_at"]
+                    ended = run["updated_at"]
 
-                dt_start = datetime.fromisoformat(started.replace("Z", "+00:00"))
-                dt_end = datetime.fromisoformat(ended.replace("Z", "+00:00"))
-                duration_min = (dt_end - dt_start).total_seconds() / 60
+                    dt_start = datetime.fromisoformat(started.replace("Z", "+00:00"))
+                    dt_end = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+                    duration_min = (dt_end - dt_start).total_seconds() / 60
 
-                week_start = dt_start - timedelta(days=dt_start.weekday())
-                week_key = week_start.strftime("%Y-%m-%d")
+                    week_start = dt_start - timedelta(days=dt_start.weekday())
+                    week_key = week_start.strftime("%Y-%m-%d")
 
-                if week_key not in workflow_data:
-                    workflow_data[week_key] = {
-                        "total": 0, "success": 0, "failure": 0, "other": 0,
-                        "total_duration_min": 0, "by_name": {}
-                    }
+                    if week_key not in workflow_data:
+                        workflow_data[week_key] = {
+                            "total": 0, "success": 0, "failure": 0, "other": 0,
+                            "total_duration_min": 0, "by_name": {}
+                        }
 
-                w = workflow_data[week_key]
-                w["total"] += 1
-                if conclusion == "success":
-                    w["success"] += 1
-                elif conclusion == "failure":
-                    w["failure"] += 1
-                else:
-                    w["other"] += 1
-                w["total_duration_min"] += duration_min
+                    w = workflow_data[week_key]
+                    w["total"] += 1
+                    if conclusion == "success":
+                        w["success"] += 1
+                    elif conclusion == "failure":
+                        w["failure"] += 1
+                    else:
+                        w["other"] += 1
+                    w["total_duration_min"] += duration_min
 
-                if name not in w["by_name"]:
-                    w["by_name"][name] = {"count": 0, "duration_min": 0}
-                w["by_name"][name]["count"] += 1
-                w["by_name"][name]["duration_min"] += duration_min
+                    if name not in w["by_name"]:
+                        w["by_name"][name] = {"count": 0, "duration_min": 0}
+                    w["by_name"][name]["count"] += 1
+                    w["by_name"][name]["duration_min"] += duration_min
 
-            if len(data["workflow_runs"]) < 100:
-                break
-            page += 1
+                if len(data["workflow_runs"]) < 100:
+                    break
+                page += 1
+        except CommandError as exc:
+            warnings.append(f"Workflow data failed for {repo}: {exc}")
 
-    return workflow_data
+    return workflow_data, warnings
 
 
 def generate_html(all_data, pr_data, workflow_data, user_commit_data,
-                  user_pr_data, weeks_back, output_file):
+                  user_pr_data, weeks_back, output_file, warnings=None):
     """Generate HTML with all charts."""
     # --- Contributor stats charts ---
     all_timestamps = set()
@@ -653,6 +605,11 @@ def generate_html(all_data, pr_data, workflow_data, user_commit_data,
     html += f'<h1>Crucible Development Activity &mdash; Last {weeks_back} Weeks</h1>\n'
     html += f'<p>Generated {datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")}'
     html += f' &mdash; {len(active_repos)} active repos</p>\n'
+    if warnings:
+        html += '<div class="chart-container"><h3>Data Quality Warnings</h3><ul>\n'
+        for warning in warnings:
+            html += f'<li>{escape(warning)}</li>\n'
+        html += '</ul></div>\n'
 
     for chart in charts_config:
         if "section" in chart:
@@ -679,7 +636,7 @@ def generate_html(all_data, pr_data, workflow_data, user_commit_data,
         for u in user_summary:
             net = u["additions"] - u["deletions"]
             net_str = f'+{net:,}' if net >= 0 else f'{net:,}'
-            html += f'<tr><td>{u["user"]}</td>'
+            html += f'<tr><td>{escape(u["user"])}</td>'
             html += f'<td>{u["commits"]:,}</td>'
             html += f'<td>+{u["additions"]:,}</td>'
             html += f'<td>-{u["deletions"]:,}</td>'
@@ -750,9 +707,18 @@ def main():
     parser.add_argument("--output", type=str, default="/tmp/dev-activity.html",
                         help="Output HTML file path")
     args = parser.parse_args()
+    if args.weeks < 1 or args.weeks > 520:
+        parser.error("--weeks must be between 1 and 520")
 
-    repos = get_repos()
-    since_date = (datetime.now(timezone.utc) - timedelta(weeks=args.weeks)).strftime("%Y-%m-%d")
+    try:
+        repos = get_repos()
+    except (CommandError, FileNotFoundError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    today = datetime.now(timezone.utc).date()
+    since_date = today - timedelta(weeks=args.weeks)
+    until_date = today
+    warnings: list[str] = []
 
     # --- Contributor stats ---
     print(f"Fetching contributor stats for {len(repos)} repos...", file=sys.stderr)
@@ -761,7 +727,12 @@ def main():
     all_author_data = {}
     for i, repo in enumerate(repos):
         print(f"  [{i+1}/{len(repos)}] {repo}...", file=sys.stderr, end="")
-        stats, author_stats = get_contributor_stats(repo)
+        try:
+            stats, author_stats = get_contributor_stats(repo)
+        except CommandError as exc:
+            print(f" error: {exc}", file=sys.stderr)
+            warnings.append(f"Contributor statistics failed for {repo}: {exc}")
+            continue
         if stats:
             all_data[repo] = stats
             all_author_data[repo] = author_stats
@@ -776,6 +747,10 @@ def main():
         if attempt >= MAX_PENDING_RETRIES:
             print(f"Giving up on {len(pending)} repos after {attempt} attempts: "
                   f"{', '.join(pending)}", file=sys.stderr)
+            warnings.append(
+                f"Contributor statistics were unavailable for {len(pending)} repositories: "
+                f"{', '.join(pending)}"
+            )
             break
         attempt += 1
         print(f"Waiting for {len(pending)} repos (attempt {attempt}/{MAX_PENDING_RETRIES})...",
@@ -784,7 +759,12 @@ def main():
         still_pending = []
         for repo in pending:
             print(f"  {repo}...", file=sys.stderr, end="")
-            stats, author_stats = get_contributor_stats(repo)
+            try:
+                stats, author_stats = get_contributor_stats(repo)
+            except CommandError as exc:
+                print(f" error: {exc}", file=sys.stderr)
+                warnings.append(f"Contributor statistics failed for {repo}: {exc}")
+                continue
             if stats:
                 all_data[repo] = stats
                 all_author_data[repo] = author_stats
@@ -811,7 +791,8 @@ def main():
 
     # --- PR data ---
     print(f"Fetching PR data since {since_date}...", file=sys.stderr)
-    pr_data, user_pr_data = get_pr_data(repos, since_date)
+    pr_data, user_pr_data, pr_warnings = get_pr_data(set(repos), since_date, until_date)
+    warnings.extend(pr_warnings)
     total_prs = sum(
         sum(w.get("merged", 0) + w.get("closed", 0) for w in repo_weeks.values())
         for repo_weeks in pr_data.values()
@@ -820,14 +801,17 @@ def main():
 
     # --- Workflow data ---
     print(f"Fetching workflow data for {len(repos)} repos...", file=sys.stderr)
-    workflow_data = get_workflow_data(repos, since_date)
+    workflow_data, workflow_warnings = get_workflow_data(repos, since_date)
+    warnings.extend(workflow_warnings)
     total_runs = sum(w["total"] for w in workflow_data.values())
     print(f"Got {total_runs} workflow runs", file=sys.stderr)
 
     # --- Generate ---
     generate_html(all_data, pr_data, workflow_data, user_commit_data,
-                  user_pr_data, args.weeks, args.output)
+                  user_pr_data, args.weeks, args.output, warnings)
+
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

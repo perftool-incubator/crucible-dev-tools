@@ -47,6 +47,7 @@ Create a new repository in the perftool-incubator GitHub organization with stand
    - For **Repository type**: use to validate/suggest the naming convention for Question 3
    - For **Repository name**: use the literal text from the Other field. This value is mandatory — if it's missing, ask a follow-up question rather than guessing
    - For **Repository description**: if "Custom", use the Other field text; if "Auto", generate "<Type> plugin for the crucible performance testing framework" using the type from Question 2
+   - Validate the repository name before creation: it may contain only ASCII letters, digits, hyphens, underscores, and periods; it must not start or end with a period; and `Tool`/`Benchmark` repositories should use the required `tool-` or `bench-` prefix. Ask a follow-up question for an invalid name.
    - The primary branch is always `main`
 
 3. Create the repo:
@@ -60,7 +61,7 @@ Create a new repository in the perftool-incubator GitHub organization with stand
    ```markdown
    # <repo>
 
-   <description> for the [crucible](https://github.com/perftool-incubator/crucible) performance testing framework.
+   <description>
    ```
 
    **`.github/workflows/fork-check.yaml`:**
@@ -122,20 +123,23 @@ Create a new repository in the perftool-incubator GitHub organization with stand
          private_key: ${{ secrets.PRIVATE_KEY__PROJECT_CRUCIBLE_TRACKING }}
    ```
 
-4. Commit and push the initial files to `main`.
+5. Commit and push the initial files to `main`.
 
-5. Add organization teams to the repo:
+   Use a temporary directory created with `mktemp -d`, and remove it after the initial push even if an intermediate step fails. Add the required AI attribution trailers to the commit.
+
+6. Add organization teams to the repo:
    ```
    gh api orgs/perftool-incubator/teams/administrators/repos/perftool-incubator/<repo> --method PUT -f permission=admin
    gh api orgs/perftool-incubator/teams/developers/repos/perftool-incubator/<repo> --method PUT -f permission=push
    gh api orgs/perftool-incubator/teams/maintainers/repos/perftool-incubator/<repo> --method PUT -f permission=maintain
    ```
 
-6. Create the canonical four branch protection rulesets:
+7. Create the canonical four branch protection rulesets:
 
    GitHub ruleset branch patterns use glob-style `fnmatch` syntax, not regular expressions. Do not escape dots with backslashes; `20[2-9][0-9].[1234]` matches release branches such as `2026.1`.
 
-   Use actor ID `20646239` for the `Bypass Administrators` team and actor ID `962037` for the `crucible-ci` GitHub App. The Bypass Administrators team must be the only human bypass actor, and its bypass mode must be `pull_request`.
+   Resolve the actor IDs dynamically with the GitHub API instead of hardcoding them: look up the `Bypass Administrators` team by organization and slug, and look up the `crucible-ci` GitHub App by slug. The Bypass Administrators team must be the only human bypass actor, and its bypass mode must be `pull_request`.
+   The examples use `<bypass_admin_team_id>` and `<crucible_ci_app_id>` as placeholders. Replace them with the resolved numeric IDs before posting each ruleset.
 
    **default-branch-required ruleset** (`gh api repos/perftool-incubator/<repo>/rulesets --method POST`):
    ```json
@@ -199,7 +203,7 @@ Create a new repository in the perftool-incubator GitHub organization with stand
      ],
      "bypass_actors": [
        {
-         "actor_id": 20646239,
+        "actor_id": <bypass_admin_team_id>,
          "actor_type": "Team",
          "bypass_mode": "pull_request"
        }
@@ -238,7 +242,7 @@ Create a new repository in the perftool-incubator GitHub organization with stand
      ],
      "bypass_actors": [
        {
-         "actor_id": 962037,
+        "actor_id": <crucible_ci_app_id>,
          "actor_type": "Integration",
          "bypass_mode": "always"
        }
@@ -276,12 +280,12 @@ Create a new repository in the perftool-incubator GitHub organization with stand
      ],
      "bypass_actors": [
        {
-         "actor_id": 962037,
+        "actor_id": <crucible_ci_app_id>,
          "actor_type": "Integration",
          "bypass_mode": "always"
        },
        {
-         "actor_id": 20646239,
+        "actor_id": <bypass_admin_team_id>,
          "actor_type": "Team",
          "bypass_mode": "pull_request"
        }
@@ -291,10 +295,10 @@ Create a new repository in the perftool-incubator GitHub organization with stand
 
    After creating the rulesets, fetch them and verify that each required ruleset reports `current_user_can_bypass: "never"` and each bypassable ruleset reports `current_user_can_bypass: "pull_requests_only"`.
 
-7. Back up the rulesets into the repo:
+8. Back up the rulesets into the repo:
    - Fetch each ruleset via `gh api repos/perftool-incubator/<repo>/rulesets/<id>`
    - Strip metadata fields (`node_id`, `created_at`, `updated_at`, `current_user_can_bypass`, `_links`)
    - Save to `.github/rulesets/branches/default-branch-required.json`, `.github/rulesets/branches/default-branch-bypassable.json`, `.github/rulesets/branches/releases-required.json`, and `.github/rulesets/branches/releases-bypassable.json`
    - Add `.github/rulesets/README.md` with content: `The files stored here are for documentation / tracking purposes only.  They must be loaded into the GitHub web GUI to be "active" -- their presence here does not result in any behavioral changes by GitHub.`
 
-8. Commit the ruleset backups on a feature branch, create a PR requesting review from the Developers team, and self-assign.
+9. Commit the ruleset backups on a feature branch, create a PR requesting review from the Developers team, and self-assign. Add the required AI attribution trailers to the commit and the required AI attribution footer to the PR body.

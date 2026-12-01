@@ -17,6 +17,8 @@ If the target is unambiguous, do not stop for a configuration questionnaire. If 
 
 For a GitHub PR, resolve and record the repository, PR number, base SHA, head SHA, title, description, changed-file statuses, CI/check results, existing reviews, and review comments. Use the actual PR head revision for source inspection. Do not combine a PR diff with whatever happens to be checked out in the current workspace. If the head is not locally available, use an isolated temporary worktree or an equivalent read-only source view.
 
+Before finalizing a GitHub review, fetch the PR again and verify that the head SHA is unchanged. If it changed during the review, restart the affected source inspection and finding checks rather than reporting findings against a stale revision.
+
 For a local target, record the exact diff range before inspecting files. Include rename, deletion, binary, generated, and untracked-file status in the coverage map.
 
 ## Repository context
@@ -85,7 +87,7 @@ Discover the repository's canonical commands from applicable instructions and CI
 
 ## Optional Crucible audit
 
-After the primary review, perform a separate, non-blocking audit when the repository or user request calls for it:
+After the primary review, perform a separate, non-blocking audit when the changed repository is a Crucible benchmark or tool, when the change affects Crucible integration files, or when the user explicitly requests the supplemental audit:
 
 - Documentation and help text reflect changed behavior, defaults, flags, schemas, and file names.
 - Crucible CLI changes update the required help and completion locations.
@@ -143,8 +145,10 @@ Omit empty sections. Keep the file-coverage checklist concise; it is an audit tr
 
 Use this verdict policy:
 
-- **Request changes** for any P0/P1 or another clearly merge-blocking defect.
-- **Approve with comments** for P2/P3 or supplemental findings that are actionable but non-blocking.
+- **Request changes** for any P0/P1/P2 primary finding or another clearly merge-blocking defect.
+- **Approve with comments** for P3 primary findings or actionable supplemental findings.
 - **Approve** when no primary or actionable supplemental findings remain after the confidence check.
 
 Before finalizing, re-check every finding against the exact head revision, location requirement, finding gate, project instructions, and PR intent. For issue-coverage findings, verify the closing reference and unmet requirement; a changed-line location is not required. Remove anything that is pre-existing, speculative, duplicate, non-actionable, or merely cosmetic.
+
+If the user explicitly asks to post a GitHub review or review comment, include the required AI attribution footer on the review body or comment.

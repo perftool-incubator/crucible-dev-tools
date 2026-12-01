@@ -32,30 +32,28 @@ Show active CI workflow runs and self-hosted runner status for crucible repos.
      - If "No": pass `--no-runners` to the script
      - If "Yes": omit the flag
 
-3. Run `../../bin/workflow-status.py [--repo <name>] [--no-runners]` (relative to this skill directory) to collect workflow status. Always use the default raw format (do not pass `--format`). The script also supports `--format pretty` for direct terminal use but that is not used by this skill.
+3. Run `../../bin/workflow-status.py --format json [--repo <name>] [--no-runners]` (relative to this skill directory) to collect workflow status. The script honors `CRUCIBLE_HOME`, paginates active workflow runs beyond 100 per repository, and reports API failures in the JSON `errors` array. The script also supports `--format raw` and `--format pretty`, but this skill uses JSON.
 
-4. The script outputs prefixed pipe-delimited rows to stdout. Parse by row type:
-
-   - `RUNNER|tag|total|online|busy|idle|offline` — Self-hosted runner pool summary
-   - `REPO_SUMMARY|repo|workflows|total|success|failure|in_progress|queued|skipped|cancelled` — Per-repo job aggregate
-   - `ORG_TOTAL|workflows|total|success|failure|in_progress|queued|skipped|cancelled` — Overall totals
-   - `RUN|repo|run_id|workflow|branch|attempt|status|created|url|pr_url|total|success|failure|in_progress|queued|skipped|cancelled` — Individual run detail
-   - `NO_RUNS` — No active workflow runs found
+4. The script outputs a JSON object with `runners`, `runs`, `repo_summary`, `org_total`, and `errors`. Runner labels are matched exactly rather than by substring.
 
 5. Display the output in this order:
 
-   **Runner Summary** (from RUNNER rows):
+   **Runner Summary** (from `runners`):
    Show each runner pool as a line: `Self-hosted runners [tag]: N total, N online (N busy, N idle), N offline`
    Add: `GitHub-hosted runners [ubuntu-latest]: on-demand`
+   Report any runner API errors separately.
 
-   **Summary Table** (from REPO_SUMMARY and ORG_TOTAL rows):
+   **Summary Table** (from the `repo_summary` and `org_total` objects):
    Markdown table with columns: Repository, Workflows, Total Jobs, Success, Failure, In Progress, Queued, Skipped, Cancelled.
-   Include ORG_TOTAL as a bold **TOTAL** row. Omit Skipped/Cancelled columns if all values are 0.
+   Include `org_total` as a bold **TOTAL** row. Omit Skipped/Cancelled columns if all values are 0.
 
-   **Run Details** (from RUN rows):
-   For each RUN row, display:
+   **Run Details** (from objects in the `runs` array):
+   For each run object, display:
    - **Repo** / **Workflow** / **Branch** (attempt N) / **Status** / **Created** / **URL** (as link)
    - **PR** (as link, only if non-empty)
+   - If `pr_url_error` is present, display `PR link unavailable: <pr_url_error>` and keep the run in the report
+   - If `counts_error` is present, display `Job counts unavailable: <counts_error>` and do not interpret the zero job counts as actual job results
    - Job counts: total, success, failure, in progress, queued. Only show skipped/cancelled if > 0.
 
-   If `NO_RUNS`: display "No active workflow runs found."
+   If the `runs` array is empty, display "No active workflow runs found."
+   If the `errors` array is nonempty, display an **API errors** section before the summary.

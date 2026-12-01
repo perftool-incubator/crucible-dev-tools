@@ -58,13 +58,21 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
 
 3. **Collect GitHub Data using `gh api`:**
 
+   Apply this pagination rule to every GitHub Search query in this step. Before collecting results, request the same query with `per_page=1` and inspect `.total_count`. For every result-collecting query, use `gh api --paginate`. For bounded `created`, `updated`, `closed`, or `merged` ranges, recursively split the range into smaller non-overlapping windows when `total_count` exceeds 1,000. For a `state:open` query with no date range, do not add a range that changes its meaning; if `total_count` exceeds 1,000, retain at most the first 1,000 results and report ceiling-limited truncation. Deduplicate records by `node_id` across pages and windows. If a single-day window still exceeds 1,000 results, retain at most 1,000 records and report ceiling-limited truncation. Count-only queries use `per_page=1` and read `.total_count`; they do not need `--paginate`.
+
    In the queries below:
    - `<author_q>` is `author:<target_gh_user>` when `user_scope` is `"user"`, or omitted entirely when `user_scope` is `"all"`.
-   - `<issue_scope_q>` is `assignee:<target_gh_user>` (or `author:<target_gh_user>`) when `user_scope` is `"user"`, or omitted entirely when `user_scope` is `"all"`.
+   - When `user_scope` is `"user"`, `<issue_scope_queries>` contains one of:
+     - Assigned issues only: `assignee:<target_gh_user>`
+     - Authored issues only: `author:<target_gh_user>`
+     - Both: `assignee:<target_gh_user>` and `author:<target_gh_user>` as two separate queries
+   - When `user_scope` is `"all"`, `<issue_scope_queries>` is empty and the scoped issue query is omitted.
+   - Ask the user whether GitHub issue scope means assigned issues, authored issues, or both when the request does not make that clear. Do not silently choose one interpretation.
+   - For “both”, run one search per query and deduplicate the combined results by `node_id`; do not combine both qualifiers in a single query because GitHub Search applies them as an intersection.
 
    **A. Open PRs across the organization:**
    ```bash
-   gh api "search/issues?q=org:perftool-incubator+<author_q>+type:pr+state:open&per_page=100"
+   gh api --paginate "search/issues?q=org:perftool-incubator+<author_q>+type:pr+state:open&per_page=100"
    ```
    For each open PR, extract: repository, PR number, title, author (`user.login`), HTML URL, draft status, and updated timestamp.
 
@@ -77,11 +85,11 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
 
    **B. Open Issues across the organization:**
    ```bash
-   # Scoped issues when user_scope is "user"
-   gh api "search/issues?q=org:perftool-incubator+<issue_scope_q>+type:issue+state:open&per_page=100"
+   # Run once for each <issue_scope_q> in <issue_scope_queries> when user_scope is "user"
+   gh api --paginate "search/issues?q=org:perftool-incubator+<issue_scope_q>+type:issue+state:open&per_page=100"
 
    # Total open org-wide issue count for statistics
-   gh api "search/issues?q=org:perftool-incubator+type:issue+state:open&per_page=100" --jq '.total_count'
+   gh api "search/issues?q=org:perftool-incubator+type:issue+state:open&per_page=1" --jq '.total_count'
    ```
 
 4. **Collect Jira Tickets (optional):**
@@ -90,6 +98,7 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
    - Dynamic assignee clause (`<assignee_clause>`):
      - When `user_scope` is `"user"`: format as `assignee in ("${target_jira_users[0]}", "${target_jira_users[1]}", ...) AND`
      - When `user_scope` is `"all"`: omitted entirely.
+     - Escape double quotes and backslashes in every user identifier before inserting it into JQL.
 
    - Dynamic status filter (`<status_clause>`):
      - When `backlog_depth` is `"comprehensive"`: `resolution is EMPTY`
@@ -110,20 +119,37 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
    ```
 
    **C. Codebase Audit Epics and Sub-Tasks:**
+
+   Do not hardcode historical Jira keys or ticket summaries. First discover unresolved audit epics with dynamic JQL. Build `<audit_epic_keys>` as the comma-separated, quoted key list from those results, then use that list to fetch the epics and their children. If the project has no active audit epic, omit this section rather than fabricating or reusing stale keys.
+
+   Epic discovery:
    ```
+   jql: "project = PERFNFV AND issuetype = Epic AND resolution is EMPTY AND (summary ~ \"Codebase audit\" OR summary ~ \"Audit:\") ORDER BY key ASC"
+   ```
+
+   Child queries:
+
    # When backlog_depth is comprehensive
-   jql: "project = PERFNFV AND (key = PERFNFV-426 OR \"Epic Link\" = PERFNFV-426 OR parent = PERFNFV-426 OR summary ~ \"Codebase audit\" OR summary ~ \"Audit:\") AND resolution is EMPTY ORDER BY key ASC"
+   ```
+   jql: "project = PERFNFV AND (key in (<audit_epic_keys>) OR \"Epic Link\" in (<audit_epic_keys>) OR parent in (<audit_epic_keys>)) AND resolution is EMPTY ORDER BY key ASC"
+   ```
 
    # When backlog_depth is active
-   jql: "project = PERFNFV AND (key = PERFNFV-426 OR \"Epic Link\" = PERFNFV-426 OR parent = PERFNFV-426 OR summary ~ \"Codebase audit\" OR summary ~ \"Audit:\") AND status in (\"In Progress\", \"Selected for Development\") ORDER BY updated DESC"
+   ```
+   jql: "project = PERFNFV AND (key in (<audit_epic_keys>) OR \"Epic Link\" in (<audit_epic_keys>) OR parent in (<audit_epic_keys>)) AND status in (\"In Progress\", \"Selected for Development\") ORDER BY updated DESC"
    ```
 
    **D. Performance Studies & Campaign Tickets:**
-   ```
+
+   Discover performance-study and campaign tickets dynamically from current Jira labels, components, or issue links. Do not rely on a fixed list of historical ticket keys or summaries.
+
    # When backlog_depth is comprehensive
+   ```
    jql: "project = PERFNFV AND (summary ~ \"Campaign\" OR summary ~ \"Latency\" OR summary ~ \"PREEMPT_RT\" OR summary ~ \"tail latency\" OR summary ~ \"vDU\") AND resolution is EMPTY ORDER BY updated DESC"
+   ```
 
    # When backlog_depth is active
+   ```
    jql: "project = PERFNFV AND (summary ~ \"Campaign\" OR summary ~ \"Latency\" OR summary ~ \"PREEMPT_RT\" OR summary ~ \"tail latency\" OR summary ~ \"vDU\") AND status in (\"In Progress\", \"Selected for Development\") ORDER BY updated DESC"
    ```
 
@@ -156,28 +182,21 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
      - **B. CI Unit Test Workflow Expansion Initiative** (e.g. unit test workflows across subprojects)
      - **C. Core Framework & Subproject Backlog Tasks** (e.g. schema fixes, endpoint refactoring, action migrations)
 
-   **3. Recent Codebase Audit & Systemic Fixes (PERFNFV-426 Epic):**
-   - Subdivide by area:
-     - **Systemic Bash Bug** (PERFNFV-427 / crucible#647)
-     - **Crucible CLI & Framework** (PERFNFV-428, PERFNFV-429, PERFNFV-430, PERFNFV-431)
-     - **Benchmark Fixes** (bench-flexran#30, bench-ilab#28, bench-oslat#88, bench-rant#5, bench-timerlat#13, bench-tracer#12)
-     - **Tool Post-Processing & Packaging** (tool-rt-trace-bpf#21, tool-ftrace#13, tool-kernel#63, tool-ethtool#7)
-     - **Repository Hygiene** (PERFNFV-447 fork-checks, PERFNFV-448 .gitignore additions)
+   **3. Recent Codebase Audit & Systemic Fixes:**
+   - Discover the currently active audit epic and its unresolved children.
+   - Group those children by affected repository and functional area.
+   - Include only tickets and GitHub issues that are currently unresolved.
+   - Omit this section when no active audit epic exists.
 
    **4. Active Framework & Tooling Backlog:**
-   - Subdivide into:
-     - **Tool Metadata & CLI Discovery** (crucible#653, crucible#654)
-     - **CommonDataModel (CDM)** (PERFNFV-470, CommonDataModel#207, CommonDataModel#200, PERFNFV-460)
-     - **Rickshaw Orchestrator** (PERFNFV-475, PERFNFV-474, rickshaw#866)
-     - **Subproject Golden-File Test Batch** (toolbox#127)
+   - Discover active backlog items dynamically from Jira components, labels, and linked GitHub issues.
+   - Group them by subsystem only when the current data supports that grouping.
+   - Do not prepopulate this section with historical ticket keys or summaries.
 
    **5. Performance Studies & Benchmark Campaigns:**
-   - Highlight active research, RT latency evaluations, and campaign benchmarks:
-     - SNO 8x8h Low-Latency Benchmark Campaign with PREEMPT_RT (PERFNFV-476)
-     - softirq_inline patch impact on RT kernel network tail latency (PERFNFV-472)
-     - SNO vDU Emulation: Impact of OpenShift Housekeeping on Network Latency (PERFNFV-471)
-     - Kernel networking tail latency investigation (PERFNFV-270)
-     - perftest RDMA subproject addition (PERFNFV-473)
+   - Discover active performance studies and benchmark campaigns from current Jira labels, components, and issue links.
+   - Highlight active research, latency evaluations, and campaign benchmarks.
+   - Do not prepopulate this section with historical ticket keys or summaries.
 
 6. **Write the report to `/tmp/pending-work.html`:**
    Generate an HTML file formatted for clean copy-pasting into Google Docs:
@@ -189,5 +208,5 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
    - Dual-link entries wherever a Jira ticket and GitHub issue correspond to each other (e.g., `<a href="https://issues.redhat.com/browse/PERFNFV-400">PERFNFV-400</a> / <a href="https://github.com/perftool-incubator/bench-iperf/issues/55">bench-iperf#55</a>: Description`).
    - Structure sections cleanly with bold section dividers matching the synthesized inventory.
 
-7. **Display the complete synthesized inventory in the conversation output:**
-   Present the full categorized report in clean markdown with clickable links for all PRs, issues, and Jira tickets.
+7. **Display a concise synthesized inventory in the conversation output:**
+   Present the highest-priority items and category counts in clean markdown with clickable links for all PRs, issues, and Jira tickets. Point the user to `/tmp/pending-work.html` for the complete inventory; do not paste an unbounded number of backlog items into the conversation.
