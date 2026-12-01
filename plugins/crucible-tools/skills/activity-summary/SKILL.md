@@ -83,7 +83,7 @@ Generate an activity summary for the perftool-incubator GitHub organization.
    **PRs reviewed** (when `author_mode` is `"all"`, skip the `-author:` exclusion):
    - When `author_mode` is `"user"`:
      ```
-     gh api "search/issues?q=org:perftool-incubator+reviewed-by:<user>+type:pr+-author:<user>+updated:${since_date}..${until_date}&per_page=100" --jq '.items[] | "[\(.repository_url | split("/") | .[-1])] \(.title) (#\(.number)) \(.html_url)"'
+     gh api "search/issues?q=org:perftool-incubator+reviewed-by:<user>+type:pr+-author:<user>+updated:${since_date}..${until_date}&per_page=100" --jq '.items[] | "[\(.repository_url | split("/") | .[-1])] \(.title) (#\(.number)) [\(.state)] merged_at:\(.pull_request.merged_at // "never")] \(.html_url)"'
      ```
    - When `author_mode` is `"all"`: skip this section (reviews are only meaningful per-user)
 
@@ -127,11 +127,18 @@ Generate an activity summary for the perftool-incubator GitHub organization.
        ```
    - For each ticket, note: key, summary, status, and type
    - Include these in the summary output under a **Jira tickets** section, with links to each ticket
-   - When writing the **Key themes** section, associate Jira tickets with their related PRs where the connection is apparent (e.g., PR title or description references the ticket)
+   - When writing the **Completed work** section, associate Jira tickets with their related merged PRs where the connection is apparent (e.g., PR title or description references the ticket)
 
    If no Jira MCP server is available, skip this step entirely — do not error or warn.
 
-6. **Filter PRs and issues for user mode** (skip this step if `audience_mode` is `"developer"`):
+6. **Classify PR completion status before reporting:**
+
+   - Treat a PR as **completed** only when it was merged during the reporting period. Use the records from the **PRs merged** query for this set.
+   - Treat a PR as **ongoing** only when it is currently open. Use the records from the **Open PRs** query for this set.
+   - Treat closed-unmerged PRs as neither completed nor ongoing; do not include them in either reporting set.
+   - In developer mode, keep these sets separate throughout the summary. Use only merged PRs for completed-work themes and the completed count, use only open PRs for the ongoing-work section and count, and keep the PRs-authored count separate as a creation metric.
+
+7. **Filter PRs and issues for user mode** (skip this step if `audience_mode` is `"developer"`):
 
    For `audience_mode = "user"`, set `completion_filter` to `"merged"` by default. Use `"all"` only when the user explicitly asks to include work that is still in progress. In `"merged"` mode, include a user-facing change only when it is completed:
    - Include PRs only when they were merged during the reporting period. Exclude open and closed-unmerged PRs from themes, counts, and open-PR listings.
@@ -167,19 +174,19 @@ Generate an activity summary for the perftool-incubator GitHub organization.
    - Update the commits-by-repo section to only include repos with user-visible commits
    - Update the open PRs and reviews sections to only show filtered items
 
-7. Write the summary to `/tmp/activity-summary.html` as an HTML file formatted for easy copy-paste into Google Docs:
+8. Write the summary to `/tmp/activity-summary.html` as an HTML file formatted for easy copy-paste into Google Docs:
    - Start the file with `<meta charset="UTF-8">` to prevent encoding issues with special characters (em dashes, etc.)
    - Use HTML entities for special characters: `&mdash;` for em dashes, `&ndash;` for en dashes. Do not use raw UTF-8 punctuation in the HTML output.
    - Use plain text styling only — bold (`<b>`) for labels, `<p>` for paragraphs, `<ul>`/`<li>` for lists, `<br>` for line breaks. No headings (`<h1>`-`<h6>`), no `<code>` tags.
-   - Use `<a href="...">` for all references — PRs, issues, AND Jira tickets — so they paste as clickable links in Google Docs. Every mention of a Jira ticket key (e.g., PERFNFV-409) must be an `<a>` link, including in the Key themes section.
+   - Use `<a href="...">` for all references — PRs, issues, AND Jira tickets — so they paste as clickable links in Google Docs. Every mention of a Jira ticket key (e.g., PERFNFV-409) must be an `<a>` link, including in the Completed work section.
    - Sections:
      - **Headline**: Format varies by mode:
        - User audience, all authors: "Activity Summary — perftool-incubator (date range) [User-facing changes]"
        - User audience, specific user: "Activity Summary — perftool-incubator / username (date range) [User-facing changes]"
        - Developer audience, all authors: "Activity Summary — perftool-incubator (date range)"
        - Developer audience, specific user: "Activity Summary — perftool-incubator / username (date range)"
-     - **Stats line**: PRs authored, merged, open, reviewed (counts reflect filtered data in user mode)
-     - **Key themes**: Group related PRs by theme/category (e.g., "CI modernization", "bug fixes", "documentation", "new features"). Describe what was accomplished in each theme in **2-3 sentences**:
+     - **Stats line**: `PRs authored: N; completed (PRs merged): N; ongoing (open PRs): N; reviewed: N` (counts reflect filtered data in user mode; omit or show zero for ongoing PRs when the user-mode completion filter is merged)
+     - **Completed work**: Group related PRs merged during the reporting period by theme/category (e.g., "CI modernization", "bug fixes", "documentation", "new features"). Do not include open or closed-unmerged PRs in this section. Describe what was accomplished in each theme in **2-3 sentences**:
        - **First sentence**: What changed (the technical change)
        - **Second sentence**: Why it matters or what impact it has (user/developer benefit)
        - **Optional third sentence**: Additional context for larger initiatives or cross-cutting changes
@@ -188,7 +195,7 @@ Generate an activity summary for the perftool-incubator GitHub organization.
        - In user mode, focus language on user impact rather than technical implementation details
        - **Use nested `<ul>`/`<li>` sub-bullets** when a theme covers multiple distinct subtopics. For example, if a theme mentions infrastructure work, tool coverage, and bug fixes, break those into sub-bullets with bolded labels (e.g., `<li><b>Infrastructure:</b> description</li>`)
      - **Jira tickets** (if available): List tickets with key, summary, status, and links
-     - **Commits by repo**: One line showing repo (count) sorted by count descending, with total
-     - **Still open**: List any open PRs with links
-     - **Reviews**: List any PRs reviewed for others with links
+     - **Commits by repo**: One line showing repo (count) sorted by count descending, with total. Label this as general commit activity so it is not interpreted as completed PR work.
+     - **Ongoing work**: List currently open PRs with links, separately from completed work. Omit this section in user mode unless the user explicitly requested `completion_filter = "all"`.
+     - **Reviews**: List any PRs reviewed for others with links. Derive each status from the collected PR state and `merged_at` value: completed (merged), ongoing (open), or closed-unmerged. If a PR merged outside the reporting period, note that it merged outside the period.
    - Also display the summary as markdown in the conversation output.
