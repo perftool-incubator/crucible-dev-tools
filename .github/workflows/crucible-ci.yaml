@@ -1,0 +1,72 @@
+name: crucible-ci
+
+on:
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}/crucible-ci
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      only-docs: ${{ steps.filter.outputs.only_modified }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Filter documentation-only changes
+        id: filter
+        uses: tj-actions/changed-files@v47
+        with:
+          files: |
+            LICENSE
+            *.md
+            .github/rulesets/**
+            .github/workflows/run-crucible-tracking.yml
+            .github/workflows/crucible-ci.yaml
+            docs/**
+
+      - name: Display changes
+        env:
+          CHANGED_FILES_OUTPUT: ${{ toJSON(steps.filter.outputs) }}
+        run: printf '%s' "$CHANGED_FILES_OUTPUT" | jq .
+
+  unit-tests:
+    needs: changes
+    if: ${{ github.event_name == 'workflow_dispatch' || needs.changes.outputs.only-docs != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Run Crucible tools unit tests
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python -m unittest discover --verbose --start-directory plugins/crucible-tools/tests
+
+  crucible-ci-complete:
+    needs: [ changes, unit-tests ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check results
+        if: >-
+          contains(needs.*.result, 'failure') ||
+          contains(needs.*.result, 'cancelled')
+        run: exit 1
+
+      - name: Confirm completion
+        run: echo "crucible-ci complete"
