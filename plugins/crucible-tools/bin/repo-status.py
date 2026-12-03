@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Show local git status for all crucible repos defined in repos.json."""
+"""Show local Git status for all configured Crucible repositories."""
 
+from __future__ import annotations
+
+import argparse
 import json
-import os
-import subprocess
+from pathlib import Path
+import sys
+from typing import Any
 
-CRUCIBLE_HOME = "/opt/crucible"
-REPOS_JSON = os.path.join(CRUCIBLE_HOME, "config", "repos.json")
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from common import CommandError, load_repo_entries, pipe_escape, resolve_crucible_home, run_command  # noqa: E402
+
 
 TYPE_MAP = {
     "primary": ".",
@@ -18,68 +24,153 @@ TYPE_MAP = {
 }
 
 
-def git(path, *args):
-    result = subprocess.run(
-        ["git", "-C", path] + list(args),
-        capture_output=True, text=True
-    )
-    return result.stdout.strip()
+def repo_path(entry: dict[str, Any], crucible_home: Path) -> Path:
+    repo_type = entry.get("type", "")
+    if repo_type == "primary":
+        return crucible_home
+    base = TYPE_MAP.get(repo_type)
+    if base is None:
+        raise CommandError(f"Unknown repository type {repo_type!r} for {entry.get('name', '<unknown>')}")
+    return crucible_home / base / entry["name"]
 
 
-def main():
-    with open(REPOS_JSON) as f:
-        config = json.load(f)
-
-    repos = []
-    for entry in config.get("official", []) + config.get("unofficial", []):
-        name = entry["name"]
-        rtype = entry["type"]
-        default_branch = entry.get("primary-branch", "master")
-        if rtype == "primary":
-            path = CRUCIBLE_HOME
-        else:
-            base = TYPE_MAP.get(rtype, "")
-            path = os.path.join(CRUCIBLE_HOME, base, name)
-        repos.append((name, rtype, path, default_branch))
-
-    results = []
-
-    for name, rtype, path, default_branch in repos:
-        if not os.path.isdir(path):
-            results.append((name, rtype, "—", "not found", "", True))
+def classify_status_lines(lines: list[str]) -> str:
+    counts = {"modified": 0, "deleted": 0, "renamed": 0, "untracked": 0}
+    for line in lines:
+        if "__pycache__" in line or line.endswith(".pyc"):
             continue
+        code = line[:2]
+        if code == "??":
+            counts["untracked"] += 1
+        elif "D" in code:
+            counts["deleted"] += 1
+        elif "R" in code:
+            counts["renamed"] += 1
+        elif code.strip():
+            counts["modified"] += 1
+    parts = []
+    if counts["modified"]:
+        parts.append(f"{counts['modified']}M")
+    if counts["deleted"]:
+        parts.append(f"{counts['deleted']}D")
+    if counts["renamed"]:
+        parts.append(f"{counts['renamed']}R")
+    if counts["untracked"]:
+        parts.append(f"{counts['untracked']}??")
+    return ", ".join(parts) if parts else "(clean)"
 
-        branch = git(path, "branch", "--show-current")
-        all_branches = git(path, "branch").splitlines()
-        others = [b.strip().lstrip("* ") for b in all_branches if not b.startswith("*")]
-        other_str = ", ".join(others) if others else ""
 
-        status_lines = git(path, "status", "--short", "-u").splitlines()
-        status_lines = [l for l in status_lines if "__pycache__" not in l and not l.endswith(".pyc")]
+def get_ahead_behind(path: Path) -> tuple[str, str]:
+    try:
+        result = run_command(["git", "-C", str(path), "rev-list", "--left-right", "--count", "HEAD...@{upstream}"])
+        ahead, behind = result.stdout.strip().split()
+        return ahead, behind
+    except CommandError:
+        return "", ""
 
-        if not status_lines:
-            status = "(clean)"
-        else:
-            m = sum(1 for l in status_lines if l[:2].strip() and l[:2].strip() != "??" and "D" not in l[:2])
-            d = sum(1 for l in status_lines if "D" in l[:2])
-            u = sum(1 for l in status_lines if l.startswith("??"))
-            parts = []
-            if m:
-                parts.append(f"{m}M")
-            if d:
-                parts.append(f"{d}D")
-            if u:
-                parts.append(f"{u}??")
-            status = ", ".join(parts) if parts else "(clean)"
 
-        noteworthy = status != "(clean)" or branch != default_branch or other_str != ""
-        results.append((name, rtype, branch, status, other_str, noteworthy))
+def count_is_nonzero(value: str) -> bool:
+    return value not in ("", "0")
 
-    # Output as pipe-delimited for easy parsing
-    for r in results:
-        if r[5]:
-            print(f"{r[0]}|{r[1]}|{r[2]}|{r[3]}|{r[4]}")
+
+def get_repo_status(entry: dict[str, Any], crucible_home: Path) -> dict[str, Any]:
+    name = entry["name"]
+    repo_type = entry.get("type", "unknown")
+    default_branch = entry.get("primary-branch", "master")
+    try:
+        path = repo_path(entry, crucible_home)
+        if not path.is_dir():
+            return {"repo": name, "type": repo_type, "error": "not found"}
+        branch_result = run_command(["git", "-C", str(path), "branch", "--show-current"])
+        branch = branch_result.stdout.strip()
+        if not branch:
+            head = run_command(["git", "-C", str(path), "rev-parse", "--short", "HEAD"]).stdout.strip()
+            branch = f"(detached HEAD {head})"
+        branches_result = run_command(
+            ["git", "-C", str(path), "for-each-ref", "refs/heads", "--format=%(refname:short)"]
+        )
+        all_branches = [line.strip() for line in branches_result.stdout.splitlines() if line.strip()]
+        current_branch = branch if not branch.startswith("(detached HEAD") else ""
+        other_branches = [candidate for candidate in all_branches if candidate != current_branch]
+        status_result = run_command(["git", "-C", str(path), "status", "--porcelain=v1", "-uall"])
+        status_lines = status_result.stdout.splitlines()
+        status = classify_status_lines(status_lines)
+        ahead, behind = get_ahead_behind(path)
+        noteworthy = (
+            status != "(clean)"
+            or branch != default_branch
+            or bool(other_branches)
+            or count_is_nonzero(ahead)
+            or count_is_nonzero(behind)
+        )
+        return {
+            "repo": name,
+            "type": repo_type,
+            "branch": branch,
+            "status": status,
+            "ahead": ahead,
+            "behind": behind,
+            "other_branches": ", ".join(other_branches),
+            "noteworthy": noteworthy,
+        }
+    except CommandError as exc:
+        return {"repo": name, "type": repo_type, "error": str(exc)}
+
+
+def format_repo_row(status: dict[str, Any]) -> str:
+    if "error" in status:
+        return "|".join(pipe_escape(value) for value in (status["repo"], status["type"], status["error"]))
+    return "|".join(
+        pipe_escape(value)
+        for value in (
+            status["repo"],
+            status["type"],
+            status["branch"],
+            status["status"],
+            status["ahead"],
+            status["behind"],
+            status["other_branches"],
+        )
+    )
+
+
+def output_raw(statuses: list[dict[str, Any]]) -> None:
+    for status in statuses:
+        if status.get("error") or status.get("noteworthy"):
+            prefix = "REPO_ERROR" if status.get("error") else "REPO"
+            print(f"{prefix}|{format_repo_row(status)}")
+
+
+def output_json(statuses: list[dict[str, Any]]) -> None:
+    print(json.dumps(statuses, indent=2))
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", help="Comma-separated repository names to include")
+    parser.add_argument("--format", choices=("raw", "json"), default="raw", help="Output format")
+    args = parser.parse_args()
+    crucible_home = resolve_crucible_home()
+    try:
+        entries = load_repo_entries(crucible_home)
+    except (CommandError, FileNotFoundError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if args.repo:
+        wanted = {name.strip() for name in args.repo.split(",") if name.strip()}
+        known = {entry["name"] for entry in entries}
+        unknown = sorted(wanted - known)
+        if unknown:
+            print(f"ERROR: Unknown repositories: {', '.join(unknown)}", file=sys.stderr)
+            return 2
+        entries = [entry for entry in entries if entry["name"] in wanted]
+    statuses = [get_repo_status(entry, crucible_home) for entry in entries]
+    if args.format == "json":
+        output_json(statuses)
+    else:
+        output_raw(statuses)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

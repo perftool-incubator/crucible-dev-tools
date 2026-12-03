@@ -74,25 +74,15 @@ Run a structured, repeatable codebase audit across crucible repositories. Checks
    - `userenvs` → `$CRUCIBLE_HOME/subprojects/userenvs/<name>`
 
    Filter the repo list according to the selected scope. Verify each repo directory exists before including it.
+   Resolve `$CRUCIBLE_HOME` from the environment and fall back to `/opt/crucible`. Report missing repositories separately from repositories excluded by scope; do not treat a missing path as an audited repository.
 
 4. **Dispatch parallel agents.** Spawn agents organized by logical grouping. Each agent receives the full audit methodology (all applicable passes) and the structured output format. Use the Agent tool with `run_in_background: true`.
 
-   When the audit scope is All, use this grouping:
-
-   | Agent | Repos | Rationale |
-   |-------|-------|-----------|
-   | 1 | crucible (main repo) | Largest, unique structure (bin/, config/, schema/) |
-   | 2 | rickshaw | Second largest, Python + bash + JSON + schemas |
-   | 3 | Core subprojects: toolbox, roadblock, multiplex, workshop, packrat, CommonDataModel | Shared libraries, smaller repos |
-   | 4 | RT benchmarks: cyclictest, hwlatdetect, hwnoise, oslat, osnoise, timerlat | Similar structure, same patterns |
-   | 5 | Network benchmarks: trafficgen, uperf, iperf | Complex multi-role benchmarks |
-   | 6 | Other benchmarks: fio, sleep, tracer, flexran, pytorch, ilab, rant | Varied complexity |
-   | 7 | All tools: sysstat, procstat, ftrace, kernel, ovs, nvidia, power, forkstat, rt-trace-bpf, mlxreg, ethtool, dpdk | Similar structure |
-   | 8 | Infrastructure: crucible-ci, crucible-dev-tools, crucible-examples, testing-repo, external-userenvs | CI/docs/meta repos |
-
    When the audit scope limits to a single repo, use one agent. When limited to a category, use 1-2 agents.
+   When the audit scope is All, group the repositories discovered in step 3 dynamically by type and expected structural similarity. Do not hardcode repository names or assume that the set in `repos.json` is unchanged.
 
    If a changed-files-since date is specified, include the date in each agent's prompt so they limit their file scope accordingly.
+   Also specify the ref or branch to audit. Use each repository's configured `primary-branch` by default, and require the user to provide an alternate ref when auditing a non-default branch.
 
 5. **Agent prompt template.** Each agent receives a prompt structured as follows (adapt the repo list and paths per agent):
 
@@ -103,7 +93,7 @@ Run a structured, repeatable codebase audit across crucible repositories. Checks
    - <name> at <path> (type: <type>, primary-branch: <branch>)
    - ...
 
-   [If a changed-files-since date is specified: Only audit files changed since <date>. Run `git log --since=<date> --name-only --pretty=format:` in each repo to get the file list.]
+   [If a changed-files-since date is specified: Only audit files changed since <date> on <ref>. Run `git log <ref> --since=<date> --name-only --pretty=format:` in each repo to get the file list.]
    [If a focus area other than All was selected: Only run the specified passes.]
 
    Run these audit passes on each repo:
@@ -236,11 +226,11 @@ Run a structured, repeatable codebase audit across crucible repositories. Checks
    - Test files, example files, or generated files that intentionally violate conventions
    ```
 
-5. **Collect and deduplicate results.** As agents complete, parse their output lines. Deduplicate findings that describe the same issue from different angles (e.g., a missing file flagged by both Pass 3 and Pass 6). Keep the more specific finding.
+6. **Collect and deduplicate results.** As agents complete, parse their output lines. Deduplicate findings that describe the same issue from different angles (e.g., a missing file flagged by both Pass 3 and Pass 6). Keep the more specific finding.
 
-6. **Apply severity filter.** If a severity filter other than All was selected, filter findings to the requested minimum level.
+7. **Apply severity filter.** If a severity filter other than All was selected, filter findings to the requested minimum level.
 
-7. **Present the consolidated report:**
+8. **Present the consolidated report:**
 
    ```
    ## Crucible Codebase Audit Report
@@ -303,7 +293,7 @@ Run a structured, repeatable codebase audit across crucible repositories. Checks
 
    Omit any severity section that has zero findings.
 
-8. **Offer issue creation.** After presenting the report, ask: "Would you like me to create Jira tickets and GitHub issues from these findings?"
+9. **Offer issue creation.** After presenting the report, ask: "Would you like me to create Jira tickets and GitHub issues from these findings?"
 
    If the user says yes:
    - Group findings by repo. Create one Jira ticket per repo (or split large repos into logical groups if findings span very different areas).
@@ -311,6 +301,7 @@ Run a structured, repeatable codebase audit across crucible repositories. Checks
    - Map severity to Jira priority: HIGH → Critical, MEDIUM → Major, LOW → Minor.
    - Set story points based on fix complexity: 1-2 for convention fixes, 3-5 for code bug fixes, 5-8 for cross-repo issues.
    - For each Jira ticket, create a corresponding GitHub issue in the affected repo. Include the Jira ticket key in the GitHub issue body. Include a checklist of individual findings.
+   - Add the required AI attribution footer to every Jira ticket and GitHub issue created by this skill.
    - Present a summary of created tickets when done.
 
 ## Methodology Rules

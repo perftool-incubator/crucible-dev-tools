@@ -22,9 +22,11 @@ Show all open PRs in the perftool-incubator GitHub organization.
    - If "Specific": parse username from the Other field, pass `--author <username>` to the script
    - If "All": run the script with no author filter
 
-3. Run `../../bin/open-prs.py [--author <username>]` (relative to this skill directory) to collect open PRs.
+3. Run `../../bin/open-prs.py --format json [--author <username>]` (relative to this skill directory) to collect open PRs.
 
-4. The script outputs pipe-delimited rows: `repo|#number|title|url|created_date|author|merge_status|review_status`. If no open PRs, it prints "No open PRs".
+4. The script outputs a JSON object with `total_count`, `truncated`, and a `pull_requests` array. Each PR contains repository, number, title, URL, creation date, author, draft status, merge status, and review status. If no open PRs exist, `pull_requests` is empty. If `truncated` is true, tell the user that GitHub's 1,000-result search ceiling limited the report.
 
-5. Display as a markdown table with columns: Repo, PR, Title, Created, Author, Merge, Reviews.
+5. Display as a markdown table with columns: Repo, PR, Title, Created, Author, Draft, Merge, Reviews.
    - PR column should be the #number as a markdown link to the URL.
+   - Draft column should show `Yes` or `No`.
+   - Review status is based on each reviewer's latest review, not the total number of historical approvals.

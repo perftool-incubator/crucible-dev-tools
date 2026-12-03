@@ -26,6 +26,8 @@ Analyze crucible logs to debug a failed run or command.
    - If "Since": ask a separate follow-up question for a time range (for example, `1h`, `2d`, or `YYYY-MM-DD`), then analyze sessions from that time
    - Treat the initial answer as the selection mode only; it does not contain the count, ID, or time range. Do not continue until the required follow-up value is supplied.
    - Resolve the selection to one or more exact `session_id` values before gathering diagnostics. For "Since", compare the session timestamps to the requested range.
+   - Validate every follow-up value before continuing: counts must be integers from 1 through 50, session IDs must be nonempty, and time ranges must use `[1-9][0-9]*[hdw]` or `YYYY-MM-DD` syntax. Ask again for invalid input; do not guess.
+   - Before running Crucible commands, verify `command -v crucible` resolves to the expected wrapper. If it does not, fix `PATH` as required by the repository instructions; do not invoke the binary by an absolute path.
 
 3. Resolve and show only the selected session entries. `crucible log sessions` has no built-in limit, so do not send its unfiltered output to the diagnostic context:
    ```
@@ -93,6 +95,12 @@ Analyze crucible logs to debug a failed run or command.
    done | grep -i "roadblock.*timeout\|CRITICAL" | tail -20
    ```
    This search uses the same plain-file preference and compressed-file fallback, and shows at most 20 matching lines.
+
+   **Controller and engine logs:**
+   - Inspect available controller, engine, and endpoint log files under the selected run directory.
+   - Prefer plain-text files, fall back to their `.xz` equivalents, and skip files that are absent.
+   - Search for the same bounded error patterns and show at most 50 matching lines per log source.
+   - Use these logs when the endpoint logs do not identify the failing pipeline stage.
 
 6. Present findings as a summary:
    - What command was run and when
