@@ -155,6 +155,15 @@ Generate a comprehensive, synthesized inventory of pending and actionable work a
 
    If no Jira MCP server is available, continue with GitHub data only.
 
+   **Parallel collection:** Use up to three read-only collector agents when a sub-agent tool is available:
+   1. **GitHub PR collector** — collect open PRs, mergeability, reviews, and CI check status.
+   2. **GitHub issue collector** — collect scoped open issues and organization-wide issue counts.
+   3. **Jira collector** — collect assignments, audit epics and children, and campaign tickets when Jira is available.
+
+   Each GitHub collector must follow the pagination and query-scope rules above. Each collector must return structured records with source, identifier, URL, title, status, assignee or author, repository, priority, labels, updated timestamp, action needed, errors, and truncation flags. If Jira is unavailable, use only the two GitHub collectors.
+
+   The main session must cross-correlate the collected records, apply focus and depth filters, write the HTML report, and present the concise summary. Collector agents must not create or update tickets, issues, PRs, or files.
+
 5. **Cross-Correlate and Synthesize Findings:**
 
    Cross-reference every GitHub issue/PR with Jira tickets:
