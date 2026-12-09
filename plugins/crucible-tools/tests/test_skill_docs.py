@@ -61,6 +61,34 @@ class SkillDocumentTests(unittest.TestCase):
         self.assertIn("deduplicate the combined results by `node_id`", text)
         self.assertIn("do not combine both qualifiers in a single query", text)
 
+    def test_pending_work_documents_parallel_collectors(self):
+        text = read_skill("pending-work")
+        self.assertIn("**Parallel collection:**", text)
+        self.assertIn("up to three read-only collector agents", text)
+        self.assertIn("**GitHub PR collector**", text)
+        self.assertIn("**GitHub issue collector**", text)
+        self.assertIn("**Jira collector**", text)
+        self.assertIn("errors, and truncation flags", text)
+        self.assertIn("must not create or update tickets, issues, PRs, or files", text)
+        self.assertIn("Each GitHub collector must follow the pagination and query-scope rules above", text)
+        self.assertNotIn("pagination and date-window rules above", text)
+
+    def test_pr_review_documents_parallel_review_agents(self):
+        text = read_skill("pr-review")
+        self.assertIn("## Parallel review", text)
+        self.assertIn("only when the target is a GitHub PR", text)
+        self.assertIn("more than 5 changed files", text)
+        self.assertIn("exceeds 500 changed lines", text)
+        self.assertIn("three read-only review agents and one validation agent", text)
+        self.assertIn("Only the focused-validation agent may execute tests", text)
+        self.assertIn("it may create temporary test and build artifacts but must not modify reviewed source or configuration files", text)
+        self.assertIn("revalidate every finding against the exact PR head", text)
+        self.assertIn("if the head SHA changed, discard agent findings", text)
+        self.assertIn(
+            "For a local commit, a base-branch comparison, current local changes, or any other non-PR target, perform all review passes in the main session",
+            text,
+        )
+
     def test_workflow_status_documents_json_fields(self):
         text = read_skill("workflow-status")
         for stale_marker in ("REPO_SUMMARY", "ORG_TOTAL", "RUN rows", "NO_RUNS"):
@@ -80,6 +108,18 @@ class SkillDocumentTests(unittest.TestCase):
     def test_debug_log_accepts_multi_unit_relative_ranges(self):
         self.assertIn("[1-9][0-9]*[hdw]", read_skill("debug-log"))
 
+    def test_debug_log_documents_multi_session_agents(self):
+        text = read_skill("debug-log")
+        self.assertIn("**Multi-session analysis:**", text)
+        self.assertIn("batches of at most 10 sessions", text)
+        self.assertIn("up to five read-only diagnostic agents", text)
+        self.assertIn("bounded diagnostic instructions in steps 4 and 5", text)
+        self.assertIn("the Crucible wrapper and `PATH` verification rule from step 2", text)
+        self.assertIn("applicable repository instructions", text)
+        self.assertIn("Session ID", text)
+        self.assertIn("Pipeline stage", text)
+        self.assertIn("must not modify files, remove images, stop services, or perform cleanup", text)
+
     def test_activity_summary_jira_bounds_and_resolution_window_are_explicit(self):
         text = read_skill("activity-summary")
         self.assertIn("${jira_until}", text)
@@ -95,6 +135,18 @@ class SkillDocumentTests(unittest.TestCase):
         )
         self.assertEqual(text.count(field_range), 2)
         self.assertNotIn('(created >= \\"${jira_since}\\" OR updated >= \\"${jira_since}\\") AND updated <=', text)
+
+    def test_activity_summary_documents_parallel_collectors(self):
+        text = read_skill("activity-summary")
+        self.assertIn("**Parallel collection:**", text)
+        self.assertIn("up to three read-only collector agents", text)
+        self.assertIn("**GitHub activity collector**", text)
+        self.assertIn("**Jira collector**", text)
+        self.assertIn("**Commit enrichment collector**", text)
+        self.assertIn("Run commit enrichment as a second stage", text)
+        self.assertIn("If no Jira MCP server is available, omit the Jira collector and still run the GitHub activity and commit-enrichment collectors", text)
+        self.assertLess(text.index("**Parallel collection:**"), text.index("5. **Jira tickets (optional):**"))
+        self.assertIn("deduplicate records by `node_id`, commit SHA, and Jira key", text)
 
     def test_dev_activity_instruction_numbers_are_sequential(self):
         numbers = re.findall(r"^(\d+)\. ", read_skill("dev-activity"), flags=re.MULTILINE)

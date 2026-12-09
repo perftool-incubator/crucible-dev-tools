@@ -117,6 +117,15 @@ Generate an activity summary for the perftool-incubator GitHub organization.
    ```
    Paginate each PR's commit list until a response contains fewer than 100 commits. Deduplicate commit SHAs per repository before calculating the commits-by-repo counts. This excludes direct commits and commits from unmerged or filtered-out PRs.
 
+   **Parallel collection:** Use up to three read-only collector agents when a sub-agent tool is available:
+   1. **GitHub activity collector** — collect authored, merged, open, and reviewed PRs, plus issues in the reporting period.
+   2. **Jira collector** — collect scoped tickets when Jira is available.
+   3. **Commit enrichment collector** — collect repository and commit data after the GitHub activity records are available.
+
+   The GitHub activity and Jira collectors may run in parallel. Run commit enrichment as a second stage when user-mode filtering requires the included merged-PR set. If no Jira MCP server is available, omit the Jira collector and still run the GitHub activity and commit-enrichment collectors. Each collector must follow the pagination and date-window rules above and return raw structured records with source, identifier, URL, repository, title, author, state, timestamps, labels, counts, errors, and truncation flags. Collector agents must not write the final report.
+
+   The main session must deduplicate records by `node_id`, commit SHA, and Jira key; classify completion and user-facing status; and write the final HTML and markdown summary.
+
 5. **Jira tickets (optional):** If a Jira MCP server is available (check for tools with names starting with `mcp__jira__`), collect tickets updated or created during the date range:
 
    - Search for tickets created or updated in the date range:

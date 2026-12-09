@@ -39,6 +39,30 @@ When closing references exist, inspect each referenced issue's available descrip
 4. For every code finding, prove that the changed code introduces it. Check the base version, history, or an equivalent before/after execution path when necessary. For issue coverage, verify the PR's explicit closing claim and compare it with the issue's stated requirements.
 5. Every primary code finding must point to the shortest possible changed-line range that explains the defect. Do not report a problem only on an unchanged line or attach a finding to a file absent from the diff. If a missing companion file is the cause, attach the finding to the changed line that creates the broken contract and name the missing file in the explanation. For issue coverage, the PR's explicit claim to close an issue is the behavior under review; a concrete unmet requirement does not need a changed code line.
 
+## Parallel review
+
+Use parallel review agents only when the target is a GitHub PR and the change spans multiple repositories or independently versioned Crucible subprojects, contains more than 5 changed files, or exceeds 500 changed lines. For smaller GitHub PRs, perform all review passes in the main session. For a local commit, a base-branch comparison, current local changes, or any other non-PR target, perform all review passes in the main session regardless of size.
+
+When parallel review is warranted, spawn three read-only review agents and one validation agent:
+1. **Correctness, dataflow, and security** — inspect changed code, callers, callees, and trust boundaries.
+2. **Integration and operations** — inspect deployment wiring, compatibility, failure paths, and cross-repository contracts.
+3. **Coverage and documentation** — inspect tests, schemas, help text, implementation guides, and explicit issue-closing references.
+4. **Focused validation** — run only the focused tests or checks that are useful for the changed behavior.
+
+Only the focused-validation agent may execute tests or checks; it may create temporary test and build artifacts but must not modify reviewed source or configuration files. Every other agent must inspect source and repository context without mutation. Each agent must receive the exact base SHA, head SHA, changed-file map, applicable project instructions, and its assigned review scope.
+
+Each agent must return structured findings containing:
+- Priority
+- Short imperative title
+- Changed-file location
+- Concrete trigger
+- Impact
+- Practical remedy
+- Confidence
+- Assigned review pass
+
+The main session must deduplicate findings by root cause, revalidate every finding against the exact PR head, and retain sole ownership of the final verdict. Before finalizing, re-fetch the PR; if the head SHA changed, discard agent findings and restart the affected source inspection and finding checks.
+
 ## Finding gate
 
 Report a finding only when all of the following are true:
