@@ -11,7 +11,7 @@ testing framework as a Claude Code plugin.
 .claude-plugin/marketplace.json     Plugin marketplace registration
 plugins/crucible-tools/
   .claude-plugin/plugin.json        Plugin metadata
-  skills/                           12 skill directories, each with SKILL.md
+  skills/                           13 skill directories, each with SKILL.md
   agents/                           Agent definitions (ci-analyzer.md)
   bin/                              Python scripts backing the skills
 ```
@@ -26,6 +26,7 @@ Each skill is a directory under `plugins/crucible-tools/skills/` containing a
 | activity-summary | — | Activity summary (delegates to gh CLI) |
 | architecture-review | — | Top-down architecture and design review across subsystems |
 | codebase-audit | — | Multi-pass codebase audit across all crucible repos |
+| crucible-work-rank-curation | — | Curate Work rank values in the Crucible Tracking project |
 | debug-log | — | Analyze crucible logs to debug failed runs or commands |
 | dev-activity | `bin/dev-activity.py` | Development activity charts |
 | image-cleanup | — | Clean up podman images |
