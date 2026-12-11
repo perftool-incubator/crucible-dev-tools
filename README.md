@@ -24,6 +24,7 @@ plugin caches in the same change.
 | Skill | Description |
 |-------|-------------|
 | `/crucible-tools:activity-summary` | Generate an activity summary for the perftool-incubator GitHub organization |
+| `/crucible-tools:crucible-work-rank-curation` | Curate Work rank values in the Crucible Tracking project |
 | `/crucible-tools:debug-log` | Analyze crucible logs to debug failed runs or commands |
 | `/crucible-tools:dev-activity` | Generate development activity charts for the perftool-incubator GitHub organization |
 | `/crucible-tools:image-cleanup` | Clean up local podman images (engine images, dangling images, local builds) |

@@ -46,6 +46,49 @@ class SkillDocumentTests(unittest.TestCase):
         self.assertNotIn("PERFNFV-426", text)
         self.assertIn("<audit_epic_keys>", text)
 
+    def test_work_rank_curation_defines_priority_order(self):
+        text = read_skill("crucible-work-rank-curation")
+        self.assertIn(
+            "Sort the resulting ranked active inventory by **Very High**, then **High**, then **Medium**, then **Low**",
+            text,
+        )
+        self.assertIn("Exclude **Deferred** from ranked buckets", text)
+        self.assertIn("Treat active items without a **Priority** as unrankable", text)
+
+    def test_work_rank_curation_avoids_default_item_list_limit(self):
+        text = read_skill("crucible-work-rank-curation")
+        self.assertNotIn("gh project item-list 3", text)
+        self.assertIn(
+            "Do not use `gh project item-list` for this workflow because its default 30-item limit can silently truncate the board",
+            text,
+        )
+        self.assertIn("this fully paginated inventory is canonical", text)
+        self.assertIn("A human-readable table, if needed, must be rendered from that completed inventory", text)
+        self.assertIn('`status: fieldValueByName(name: "Status")`', text)
+        self.assertIn('`priority: fieldValueByName(name: "Priority")`', text)
+        self.assertIn('`workRank: fieldValueByName(name: "Work rank")`', text)
+
+    def test_work_rank_curation_includes_draft_issues(self):
+        text = read_skill("crucible-work-rank-curation")
+        self.assertIn("each item's project-item ID, content type", text)
+        self.assertIn("For `DraftIssue` items, retain the project-item ID and title", text)
+        self.assertIn("mark the row as a draft", text)
+        self.assertIn("do not require an issue or pull-request number or URL", text)
+        self.assertIn("label the row as `DraftIssue`", text)
+
+    def test_work_rank_curation_requires_unique_insertion_ranks(self):
+        text = read_skill("crucible-work-rank-curation")
+        self.assertIn("Preserve unique integers and strictly ascending order within each priority bucket", text)
+        self.assertIn("positive integer strictly below that top", text)
+        self.assertIn("unused integer strictly between their values", text)
+        self.assertIn("If no such integer is available", text)
+        self.assertIn("user-approved local renumber", text)
+        self.assertIn("unique within the target priority bucket", text)
+        self.assertIn("never propose a duplicate rank", text)
+        self.assertIn("never propose a duplicate rank within that bucket", text)
+        self.assertNotIn("Verify that every proposed rank is unique;", text)
+        self.assertNotIn("To insert before a current top item, use `5`", text)
+
     def test_pending_work_jira_fences_contain_only_jql_examples(self):
         blocks = untagged_code_blocks(read_skill("pending-work"))
         self.assertTrue(blocks)
